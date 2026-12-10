@@ -93,6 +93,7 @@ u16	temp.noflap	0		.live	.unit="s"			// Min time between target temp changes
 
 #ifdef CONFIG_BT_NIMBLE_ENABLED
 bit	ble.enable			.hide .old="ble"				// Enable BLE for sensors or remote
+bit	ble.proxy								// Enable ESPHome BLE proxy (TCP port 6053)
 s	auto.b				.live					// BLE sensor ID
 #endif
 

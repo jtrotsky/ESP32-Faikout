@@ -15,6 +15,7 @@ static const char TAG[] = "Faikout";
 #include "faikout_i2c.h"
 #ifdef CONFIG_BT_NIMBLE_ENABLED
 #include "bleenv.h"
+#include "bleproxy.h"
 #endif
 #include "cn_wired.h"
 #include "cn_wired_driver.h"
@@ -3826,6 +3827,9 @@ revk_web_extra (httpd_req_t *req, int page)
       if (bleenable)
          settings_autob (req);
    }
+#ifdef ELA
+   revk_web_setting (req, "BLE Proxy", "bleproxy");
+#endif
 }
 
 // --------------------------------------------------------------------------------
@@ -3931,7 +3935,9 @@ app_main ()
       }
    }
 #ifdef	ELA
-   if (bleenable)
+   if (bleproxy)
+      bleproxy_run ();
+   if (bleenable || bleproxy)
       bleenv_run ();
    else
       esp_wifi_set_ps (WIFI_PS_NONE);
