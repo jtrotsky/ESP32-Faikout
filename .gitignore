@@ -1,0 +1,8 @@
+.DS_Store
+*.zip
+build
+*.exe
+*.o
+PCB/home
+PCB/*/.history
+.vscode
