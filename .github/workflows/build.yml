@@ -1,0 +1,97 @@
+name: Build Faikout BLE Proxy
+
+on:
+  push:
+    branches: [main, ble-proxy]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: espressif/idf:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: S1-V1
+            suffix: -S1-V1
+            chip: esp32
+          - name: S3-MINI-N4-R2
+            suffix: -S3-MINI-N4-R2
+            chip: esp32s3
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Checkout ESP submodules only
+        run: |
+          git config --global --add safe.directory '*'
+          git submodule update --init --depth 1 ESP/components/ESP32-RevK ESP/ESP32-BLE-Env
+
+      - name: Install tcsh and build tools
+        run: apt-get update && apt-get install -y --no-install-recommends tcsh gcc make libpopt-dev
+
+      - name: Generate settings.h and configure ${{ matrix.name }}
+        shell: bash
+        working-directory: ESP
+        run: |
+          source /opt/esp/idf/export.sh
+          rm -f main/settings.h main/settings.c
+          make main/settings.h
+          if [ "${{ matrix.chip }}" = "esp32" ]; then
+            # Work around upstream setbuildsuffix looping on CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_INTERNAL in IDF 6.x
+            cp sdkconfig.defaults sdkconfig
+            idf.py set-target esp32
+            for cfg in CONFIG_REVK_ETHERNET CONFIG_REVK_ETH_KSZ8851SNL CONFIG_REVK_ETH_CH390 \
+                       CONFIG_REVK_MINI CONFIG_REVK_PICO CONFIG_REVK_D4 CONFIG_REVK_LED_STRIP \
+                       CONFIG_SPIRAM CONFIG_ESP32_SPIRAM_SUPPORT CONFIG_FREERTOS_UNICORE \
+                       CONFIG_ESPTOOLPY_FLASHSIZE_8MB CONFIG_ESPTOOLPY_FLASHSIZE_16MB \
+                       CONFIG_ESP32_REV_MIN_0 CONFIG_ESP32_REV_MIN_2 CONFIG_ESP32_REV_MIN_3 \
+                       CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL; do
+              sed -i "s/^${cfg}=y/# ${cfg} is not set/" sdkconfig
+            done
+            sed -i 's/^CONFIG_REVK_BUILD_SUFFIX=.*/CONFIG_REVK_BUILD_SUFFIX="-S1-V1"/' sdkconfig
+            cat >> sdkconfig << 'EOF'
+          CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+          CONFIG_PARTITION_TABLE_CUSTOM=y
+          CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="components/ESP32-RevK/partitions_4m.csv"
+          CONFIG_PARTITION_TABLE_FILENAME="components/ESP32-RevK/partitions_4m.csv"
+          CONFIG_ESP32_REV_MIN_1=y
+          CONFIG_BT_ENABLED=y
+          CONFIG_BT_NIMBLE_ENABLED=y
+          CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_INTERNAL=y
+          EOF
+          else
+            components/ESP32-RevK/setbuildsuffix ${{ matrix.suffix }}
+          fi
+          # Disable RevK's private-key signing for community/fork builds
+          for cfg in CONFIG_SECURE_SIGNED_ON_UPDATE CONFIG_SECURE_SIGNED_APPS \
+                     CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT \
+                     CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT \
+                     CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES; do
+            sed -i "s/^${cfg}=y/# ${cfg} is not set/" sdkconfig
+          done
+          idf.py reconfigure
+
+      - name: Build firmware
+        shell: bash
+        working-directory: ESP
+        run: |
+          source /opt/esp/idf/export.sh
+          idf.py build
+          mkdir -p out
+          cp build/Faikout.bin "out/Faikout${{ matrix.suffix }}.bin"
+          # Merge a full 4MB factory image for 1-command USB flashing
+          (cd build && python -m esptool --chip ${{ matrix.chip }} merge_bin \
+            -o "../out/Faikout${{ matrix.suffix }}-factory.bin" \
+            @flash_args)
+          ls -lh out/
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Faikout-${{ matrix.name }}
+          path: ESP/out/*
